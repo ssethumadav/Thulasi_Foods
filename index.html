@@ -957,10 +957,31 @@ footer{
         <p class="section-desc">Handpicked favourites from our kitchen — pure, fresh and full of tradition.</p>
       </div>
       <div class="products-grid" id="featured-grid"></div>
-      <div style="text-align:center;margin-top:40px">
-        <button class="btn-primary" onclick="showPage('products')">View All Products →</button>
+    </div>
+  </section>
+
+  <!-- ALL PRODUCTS (the old separate Products page now lives here on the home page) -->
+  <section id="all-products" style="padding:60px 0 40px">
+    <div class="section-header" style="padding:0 24px">
+      <div class="section-tag">Our Range</div>
+      <h2 class="section-title">All Products</h2>
+      <p class="section-desc">Authentic homemade spices crafted with love and tradition</p>
+    </div>
+    <div class="products-controls">
+      <div class="search-wrap">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="search-input" placeholder="Search products..." oninput="filterProducts()">
+      </div>
+      <div class="filter-chips" id="filter-chips">
+        <div class="chip active" data-cat="all" onclick="setFilter('all',this)">All</div>
+        <div class="chip" data-cat="Idli Podi" onclick="setFilter('Idli Podi',this)">Idli Podi</div>
+        <div class="chip" data-cat="Rice Podi" onclick="setFilter('Rice Podi',this)">Rice Podi</div>
+        <div class="chip" data-cat="Masala" onclick="setFilter('Masala',this)">Masala & Spices</div>
+        <div class="chip" data-cat="Flours" onclick="setFilter('Flours',this)">Flours & Mixes</div>
+        <div class="chip" data-cat="Health Mix" onclick="setFilter('Health Mix',this)">Health Mix</div>
       </div>
     </div>
+    <div id="products-all-sections"></div>
   </section>
 
   <!-- WHY US -->
@@ -1041,28 +1062,6 @@ footer{
 </div>
 
 <!-- ===== PRODUCTS PAGE ===== -->
-<div class="page" id="products-page">
-  <div class="products-page-header">
-    <h1>Our Products</h1>
-    <p>Authentic homemade spices crafted with love and tradition</p>
-  </div>
-  <div class="products-controls">
-    <div class="search-wrap">
-      <span class="search-icon">🔍</span>
-      <input type="text" id="search-input" placeholder="Search products..." oninput="filterProducts()">
-    </div>
-    <div class="filter-chips" id="filter-chips">
-      <div class="chip active" data-cat="all" onclick="setFilter('all',this)">All</div>
-      <div class="chip" data-cat="Idli Podi" onclick="setFilter('Idli Podi',this)">Idli Podi</div>
-      <div class="chip" data-cat="Rice Podi" onclick="setFilter('Rice Podi',this)">Rice Podi</div>
-      <div class="chip" data-cat="Masala" onclick="setFilter('Masala',this)">Masala & Spices</div>
-      <div class="chip" data-cat="Flours" onclick="setFilter('Flours',this)">Flours & Mixes</div>
-      <div class="chip" data-cat="Health Mix" onclick="setFilter('Health Mix',this)">Health Mix</div>
-    </div>
-  </div>
-  <div id="products-all-sections"></div>
-</div>
-
 <!-- ===== CART PAGE ===== -->
 <div class="page" id="cart-page">
   <div class="cart-header">
@@ -1191,10 +1190,10 @@ footer{
     </div>
     <h2>Admin Login</h2>
     <p>Thulasi Foods Management</p>
-    <div class="admin-error" id="admin-error">Invalid username or password.</div>
+    <div class="admin-error" id="admin-error">Invalid email or password.</div>
     <div class="form-group">
-      <label>Username</label>
-      <input type="text" id="admin-user" placeholder="Enter username">
+      <label>Admin Email</label>
+      <input type="email" id="admin-user" placeholder="Enter admin email" autocomplete="username">
     </div>
     <div class="form-group">
       <label>Password</label>
@@ -1383,7 +1382,8 @@ footer{
 <!-- Firebase SDK -->
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getDatabase, ref, set, get, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getDatabase, ref, set, get, onValue, push, remove } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getAuth, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDwX_rtya2QOdeg6UE04Wbnr-TJ574bya4",
@@ -1397,36 +1397,53 @@ const firebaseConfig = {
 
 const fbApp = initializeApp(firebaseConfig);
 const db = getDatabase(fbApp);
+const auth = getAuth(fbApp);
 
-// Save helpers – called from main script
+// ---- helpers ----
+function toArray(v) {
+  if (!v) return [];
+  return (Array.isArray(v) ? v : Object.values(v)).filter(Boolean);
+}
+// Reviews are stored one-per-key; turn them into a list (newest first), remembering each key
+function reviewList(snap) {
+  const out = [];
+  snap.forEach(c => {
+    const v = c.val();
+    if (v && typeof v === 'object') { v._key = c.key; out.push(v); }
+  });
+  out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  return out;
+}
+
+// ---- admin only: products (rules reject anyone else) ----
 window._fbSave = function(key, data) {
-  set(ref(db, key), data).catch(e => console.warn('FB save error:', e));
+  if (!auth.currentUser) return Promise.resolve(false);
+  return set(ref(db, key), data).then(() => true).catch(e => { console.warn('FB save error:', e); return false; });
 };
 
-// Load everything once on startup
+// ---- admin login / logout (Firebase Authentication) ----
+window._fbLogin = function(email, pass) { return signInWithEmailAndPassword(auth, email, pass); };
+window._fbLogout = function() { return signOut(auth); };
+
+// ---- reviews: visitors can add; only admin can delete ----
+window._fbAddReview = function(review) { return push(ref(db, 'reviews'), review); };
+window._fbDeleteReview = function(key) { return remove(ref(db, 'reviews/' + key)); };
+
+// ---- initial load (read only) ----
 window._fbLoadAll = function(callback) {
-  get(ref(db, '/')).then(snap => {
-    const v = snap.val() || {};
-    callback(v.products || null, v.reviews || null);
+  Promise.all([get(ref(db, 'products')), get(ref(db, 'reviews'))]).then(([p, r]) => {
+    callback(p.exists() ? toArray(p.val()) : null, r.exists() ? reviewList(r) : []);
   }).catch(() => callback(null, null));
 };
 
-// Live listeners – update all devices when data changes
+// ---- live updates on all devices ----
 onValue(ref(db, 'products'), snap => {
-  const data = snap.val();
-  if (!data || !window._appReady) return;
-  window.products = data;
-  if (typeof renderFeatured === 'function') renderFeatured();
-  if (typeof renderProducts === 'function') renderProducts();
-  if (window._adminLoggedIn && typeof renderAdminTable === 'function') renderAdminTable();
+  if (!window._appReady || !snap.exists() || !window._setProducts) return;
+  window._setProducts(toArray(snap.val()));
 });
-
 onValue(ref(db, 'reviews'), snap => {
-  const data = snap.val();
-  if (!data || !window._appReady) return;
-  window.reviews = data;
-  if (typeof renderReviews === 'function') renderReviews();
-  if (window._adminLoggedIn && typeof renderAdminReviews === 'function') renderAdminReviews();
+  if (!window._appReady || !window._setReviews) return;
+  window._setReviews(snap.exists() ? reviewList(snap) : []);
 });
 </script>
 
@@ -1477,7 +1494,7 @@ function saveCart(){localStorage.setItem('tf_cart',JSON.stringify(cart));updateC
 // ===================== PAGE NAVIGATION =====================
 function showPage(name){
   const FILE_MAP={
-    home:'index.html',products:'products.html',cart:'cart.html',
+    home:'index.html',products:'index.html#all-products',cart:'cart.html',
     about:'about.html',contact:'contact.html',admin:'admin.html',
     'reviews-section-scroll':'index.html#reviews-section'
   };
@@ -1497,6 +1514,14 @@ function showPage(name){
     home:'home-page',products:'products-page',cart:'cart-page',
     about:'about-page',contact:'contact-page',admin:'admin-login'
   };
+  if(name==='products'){
+    document.getElementById('home-page').classList.add('active');
+    document.querySelectorAll('.nav-link').forEach(l=>l.classList.remove('active'));
+    document.querySelectorAll('.nav-link')[1]?.classList.add('active');
+    renderFeatured();
+    setTimeout(()=>document.getElementById('all-products')?.scrollIntoView({behavior:'smooth'}),50);
+    return;
+  }
   if(name==='reviews-section-scroll'){
     document.getElementById('home-page').classList.add('active');
     document.querySelectorAll('.nav-link')[0]?.classList.add('active');
@@ -1850,19 +1875,24 @@ function sendContactWhatsApp(){
 }
 
 // ===================== ADMIN =====================
-function doAdminLogin(){
-  const u=document.getElementById('admin-user').value;
+async function doAdminLogin(){
+  const u=document.getElementById('admin-user').value.trim();
   const p=document.getElementById('admin-pass').value;
-  if(u==='thulasi'&&p==='thulasi@11.11'){
+  const err=document.getElementById('admin-error');
+  if(!u||!p||!window._fbLogin){ err.style.display='block'; return; }
+  try{
+    await window._fbLogin(u,p);
     adminLoggedIn=true; window._adminLoggedIn=true;
-    document.getElementById('admin-error').style.display='none';
+    err.style.display='none';
+    document.getElementById('admin-pass').value='';
     showPage('admin-dashboard');
-  }else{
-    document.getElementById('admin-error').style.display='block';
+  }catch(e){
+    err.style.display='block';
   }
 }
 function adminLogout(){
   adminLoggedIn=false; window._adminLoggedIn=false;
+  if(window._fbLogout) window._fbLogout();
   showPage('home');
 }
 function renderAdminTable(){
@@ -2047,7 +2077,6 @@ if(reviews === null) {
     {name:'Karthik R.',product:'Kulambu Milagai Thool',rating:4,text:'Perfect spice level. The kulambu turned out amazing. Highly recommend Thulasi Foods!',date:'2025-02-01'},
   ];
   localStorage.setItem('tf_reviews', JSON.stringify(reviews));
-  if (window._fbSave) window._fbSave('reviews', reviews);
 }
 
 function setRating(n) {
@@ -2065,12 +2094,14 @@ function submitReview() {
   if(!name) { showToast('Please enter your name'); return; }
   if(!text) { showToast('Please write your review'); return; }
   if(!currentRating) { showToast('Please select a star rating'); return; }
-  reviews.unshift({
-    name, product: product || 'Thulasi Foods', rating: currentRating, text,
-    date: new Date().toISOString().slice(0,10)
-  });
+  const review = {
+    name: name.slice(0,60), product: (product || 'Thulasi Foods').slice(0,100),
+    rating: currentRating, text: text.slice(0,1000),
+    date: new Date().toISOString().slice(0,10), ts: Date.now()
+  };
+  reviews.unshift(Object.assign({}, review));
   localStorage.setItem('tf_reviews', JSON.stringify(reviews));
-  if (window._fbSave) window._fbSave('reviews', reviews);
+  if (window._fbAddReview) window._fbAddReview(review).catch(e => { console.warn('Review save error:', e); showToast('Could not save your review online. Please try again.'); });
   document.getElementById('rv-name').value = '';
   document.getElementById('rv-product').value = '';
   document.getElementById('rv-text').value = '';
@@ -2183,15 +2214,40 @@ function renderAdminReviews() {
 }
 
 function deleteReview(i) {
-  reviews.splice(i, 1);
-  localStorage.setItem('tf_reviews', JSON.stringify(reviews));
-  if (window._fbSave) window._fbSave('reviews', reviews);
-  renderAdminReviews();
-  renderReviews();
-  const badge = document.getElementById('stat-reviews');
-  if(badge) badge.textContent = reviews.length;
-  showToast('Review deleted ✅');
+  const r = reviews[i];
+  if (!r) return;
+  const finish = () => {
+    reviews = reviews.filter(x => x !== r && !(r._key && x._key === r._key));
+    localStorage.setItem('tf_reviews', JSON.stringify(reviews));
+    renderAdminReviews();
+    renderReviews();
+    const badge = document.getElementById('stat-reviews');
+    if(badge) badge.textContent = reviews.length;
+    showToast('Review deleted ✅');
+  };
+  if (r._key && window._fbDeleteReview) {
+    window._fbDeleteReview(r._key).then(finish).catch(e => { console.warn('Delete error:', e); showToast('Delete failed – please log in again'); });
+  } else {
+    finish();
+  }
 }
+
+// Called by the live Firebase listeners (top-level let variables are not reachable as window.x)
+window._setReviews = function(list) {
+  reviews = list;
+  try { localStorage.setItem('tf_reviews', JSON.stringify(reviews)); } catch(e) {}
+  renderReviews();
+  if (adminLoggedIn && document.getElementById('admin-reviews-list')) renderAdminReviews();
+  const badge = document.getElementById('stat-reviews');
+  if (badge) badge.textContent = reviews.length;
+};
+window._setProducts = function(list) {
+  products = list;
+  try { localStorage.setItem('tf_products', JSON.stringify(products)); } catch(e) {}
+  renderFeatured();
+  filterProducts();
+  if (adminLoggedIn) renderAdminTable();
+};
 
 // ===================== INIT =====================
 document.addEventListener('DOMContentLoaded', () => {
@@ -2203,6 +2259,7 @@ document.addEventListener('DOMContentLoaded', () => {
   observeFade();
   (function(){
     const fn=location.pathname.split('/').pop()||'index.html';
+    if(fn==='products.html'){location.replace('index.html#all-products');return;}
     const m={'index.html':'home','products.html':'products','cart.html':'cart',
              'about.html':'about','contact.html':'contact','admin.html':'admin'};
     const pg=m[fn]||'home';
@@ -2237,36 +2294,21 @@ document.addEventListener('DOMContentLoaded', () => {
       products = fbProducts;
       localStorage.setItem('tf_products', JSON.stringify(products));
     }
-    // If Firebase had no products yet, push defaults up now
-    if (!fbProducts && products) {
-      if (window._fbSave) window._fbSave('products', products);
-    }
 
     // ── Reviews ──
     if (fbReviews) {
       reviews = fbReviews;
       localStorage.setItem('tf_reviews', JSON.stringify(reviews));
-      if (window._fbSave) window._fbSave('reviews', reviews);
-    } else {
-      // Seed defaults to Firebase on very first run
-      if (reviews === null) {
-        reviews = [
-          {name:'Priya M.',product:'Murungai Idli Podi',rating:5,text:'Absolutely delicious! The taste is exactly like my grandmother used to make. Fresh and aromatic.',date:'2025-01-10'},
-          {name:'Ramya S.',product:'Multigrain Health Mix',rating:5,text:'My kids love this health mix. No artificial flavours at all — pure and wholesome!',date:'2025-01-15'},
-          {name:'Karthik R.',product:'Kulambu Milagai Thool',rating:4,text:'Perfect spice level. The kulambu turned out amazing. Highly recommend Thulasi Foods!',date:'2025-02-01'},
-        ];
-      }
-      if (window._fbSave) window._fbSave('reviews', reviews);
-      localStorage.setItem('tf_reviews', JSON.stringify(reviews));
-      if (window._fbSave) window._fbSave('reviews', reviews);
+    } else if (reviews === null) {
+      reviews = [];
     }
-
     renderFeatured();
     renderReviews();
     // Render products immediately so products page works on direct load
     filterProducts();
     // Enable live listeners after first render
     window._appReady = true;
+    if(location.hash==='#all-products') document.getElementById('all-products')?.scrollIntoView();
   }
 
   // Try Firebase, fall back gracefully if offline
